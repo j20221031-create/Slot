@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>クローバースロット</title>
+<style>
+body{font-family:sans-serif;text-align:center;background:#0b3d2e;color:white;margin:0}
+#topUI{position:sticky;top:0;background:#0b3d2e;padding:10px;z-index:5}
+#slot{display:grid;grid-template-columns:repeat(5,80px);grid-gap:6px;justify-content:center;margin:15px}
+.cell{width:80px;height:80px;background:#1c6b52;display:flex;align-items:center;justify-content:center;font-size:40px;border-radius:8px;transition:.25s}
+.win{background:gold;color:black;transform:scale(1.15)}
+.panel{background:#06281e;padding:10px;margin:10px;border-radius:10px}
+button{margin:3px;padding:6px 10px}
+.toggleBtn{background:#145c46;color:white;border:none;border-radius:6px}
+.shopItem{border:1px solid #1fa97a;padding:6px;margin:5px;border-radius:6px}
+.invItem{border:1px solid gold;padding:4px;margin:4px;border-radius:6px;display:inline-block}
+#gameOver{position:fixed;inset:0;background:rgba(0,0,0,.85);display:none;align-items:center;justify-content:center;flex-direction:column;font-size:40px;z-index:999}
+</style>
+</head>
+<body>
+<div id="gameOver">
+<div>💀 GAME OVER 💀</div>
+<button onclick="location.reload()">もう一度遊ぶ</button>
+</div>
+
+<div id="topUI">
+<h2>クローバースロット</h2>
+所持金:<span id="money">100</span>円
+🎫チケット:<span id="ticket">3</span>
+🎯目標:<span id="goal">150</span>
+残ターン:<span id="turn">3</span>
+<br>
+<button onclick="setSpin(1)">1回 (5円)</button>
+<button onclick="setSpin(3)">3回 (10円)</button>
+<button onclick="setSpin(7)">7回 (15円)</button>
+<button onclick="lever()">🎰レバー</button>
+<button onclick="payGoal()">目標支払</button>
+<button onclick="nextStage()">次へ</button>
+<br>
+<button class="toggleBtn" onclick="toggle('symbolPanel')">シンボル表</button>
+<button class="toggleBtn" onclick="toggle('rolePanel')">役の表</button>
+<button class="toggleBtn" onclick="toggle('shopPanel')">ショップ</button>
+<button class="toggleBtn" onclick="toggle('invPanel')">インベントリー</button>
+</div>
+
+<div id="slot"></div>
+<h3 id="msg"></h3>
+
+<div id="symbolPanel" class="panel" style="display:none"></div>
+<div id="rolePanel" class="panel" style="display:none"></div>
+<div id="shopPanel" class="panel" style="display:none"></div>
+<div id="invPanel" class="panel" style="display:none"></div>
+
+<script>
+function toggle(id){
+ const el=document.getElementById(id)
+ el.style.display = el.style.display==='none' ? 'block' : 'none'
+}
+
+function showGameOver(){
+ document.getElementById('gameOver').style.display='flex'
+}
+
+const symbols=[
+{icon:'🍋',name:'レモン',multi:1,prob:18},
+{icon:'🍒',name:'さくらんぼ',multi:1,prob:18},
+{icon:'🍀',name:'クローバー',multi:4,prob:6},
+{icon:'💎',name:'ダイヤ',multi:4,prob:6},
+{icon:'🔔',name:'ベル',multi:8,prob:4},
+{icon:'💰',name:'宝箱',multi:15,prob:3},
+{icon:'7️⃣',name:'セブン',multi:30,prob:1}
+]
+
+let money=100
+let ticket=3
+let goal=150
+let clearCount=0
+let goalPaid=false
+let turn=3
+let spinMode=0
+let spinSelected=false
+let cost=5
+let board=[[],[],[]]
+
+let inventory=[]
+let invMax=5
+let shop=[]
+let rerollCount=0
+let luckFlag=false
+let hackFlag=false
+
+const itemPool=[
+{name:'レモン確率UP',type:'prob',sym:0,val:3,price:2},
+{name:'レモン倍率UP',type:'multi',sym:0,val:1,price:2},
+{name:'さくらんぼ確率UP',type:'prob',sym:1,val:3,price:2},
+{name:'さくらんぼ倍率UP',type:'multi',sym:1,val:1,price:2},
+{name:'クローバー確率UP',type:'prob',sym:2,val:4,price:3},
+{name:'クローバー倍率UP',type:'multi',sym:2,val:2,price:3},
+{name:'ダイヤ確率UP',type:'prob',sym:3,val:4,price:3},
+{name:'ダイヤ倍率UP',type:'multi',sym:3,val:2,price:3},
+{name:'ベル確率UP',type:'prob',sym:4,val:4,price:4},
+{name:'ベル倍率UP',type:'multi',sym:4,val:3,price:4},
+{name:'宝箱確率UP',type:'prob',sym:5,val:4,price:4},
+{name:'宝箱倍率UP',type:'multi',sym:5,val:3,price:4},
+{name:'セブン確率UP',type:'prob',sym:6,val:5,price:5},
+{name:'セブン倍率UP',type:'multi',sym:6,val:3,price:4},
+{name:'全倍率UP',type:'allmulti',val:1,price:5},
+{name:'インベントリー拡張',type:'bag',val:2,price:3},
+{name:'壊れた時計',type:'turn',price:4,desc:'使うと残りターン＋1'},
+{name:'幸運のコイン',type:'luck',price:5,desc:'次のスピン後50%で同じ結果をもう一度'},
+{name:'ハッキングツール',type:'hack',price:6,desc:'次のスピンが確定ジャックポット'}
+]
+
+function makeShop(){
+ shop=[]
+ for(let i=0;i<3;i++){
+  shop.push({...itemPool[Math.floor(Math.random()*itemPool.length)],sold:false})
+ }
+}
+makeShop()
+
+const slot=document.getElementById('slot')
+for(let i=0;i<15;i++){
+ let d=document.createElement('div')
+ d.className='cell'
+ d.innerText='?'
+ slot.appendChild(d)
+}
+
+function setSpin(n){
+ spinMode=n
+ spinSelected=true
+ if(n===1)cost=5
+ if(n===3)cost=10
+ if(n===7)cost=15
+}
+
+function rand(){
+ let t=0
+ symbols.forEach(s=>t+=s.prob)
+ let r=Math.random()*t
+ let s=0
+ for(let sym of symbols){s+=sym.prob;if(r<s)return sym}
+}
+
+function same(list){
+ let sym=board[list[0][0]][list[0][1]]
+ return list.every(p=>board[p[0]][p[1]].icon===sym.icon)
+}
+
+function getSymbolMulti(list){
+ return board[list[0][0]][list[0][1]].multi
+}
+
+function mark(list){
+ let cells=document.querySelectorAll('.cell')
+ list.forEach(p=>cells[p[0]*5+p[1]].classList.add('win'))
+}
+
+async function spinOnce(){
+ if(hackFlag){
+  hackFlag=false
+  let icon = symbols[Math.floor(Math.random()*symbols.length)]
+  let cells=document.querySelectorAll('.cell')
+  for(let y=0;y<3;y++){
+   for(let x=0;x<5;x++){
+    board[y][x]=icon
+    cells[y*5+x].innerText=icon.icon
+    cells[y*5+x].classList.remove('win')
+   }
+  }
+  await new Promise(r=>setTimeout(r,300))
+  check()
+  return
+ }
+
+ let cells=document.querySelectorAll('.cell')
+ for(let x=0;x<5;x++){
+  for(let i=0;i<5;i++){
+   for(let y=0;y<3;y++){
+    cells[y*5+x].innerText=rand().icon
+   }
+   await new Promise(r=>setTimeout(r,40))
+  }
+  for(let y=0;y<3;y++){
+   let s=rand()
+   board[y][x]=s
+   cells[y*5+x].innerText=s.icon
+   cells[y*5+x].classList.remove('win')
+  }
+ }
+ check()
+
+ if(luckFlag){
+  luckFlag=false
+  if(Math.random()<0.5){
+   await spinOnce()
+  }
+ }
+}
+
+function addWin(list,roleMulti,name,state){
+ if(same(list)){
+  mark(list)
+  let gain = roleMulti * getSymbolMulti(list)
+  state.total += gain
+  state.text.push(name+`(×${roleMulti}×${getSymbolMulti(list)})`)
+ }
+}
+
+function check(){
+ let state={total:0,text:[]}
+
+ for(let y=0;y<3;y++){
+  for(let x=0;x<=2;x++) addWin([[y,x],[y,x+1],[y,x+2]],3,'横3',state)
+ }
+
+ for(let y=0;y<3;y++){
+  for(let x=0;x<=1;x++) addWin([[y,x],[y,x+1],[y,x+2],[y,x+3]],6,'横4',state)
+ }
+
+ for(let y=0;y<3;y++){
+  addWin([[y,0],[y,1],[y,2],[y,3],[y,4]],12,'横5',state)
+ }
+
+ for(let x=0;x<5;x++) addWin([[0,x],[1,x],[2,x]],4,'縦3',state)
+
+ addWin([[0,0],[1,1],[2,2]],5,'斜め',state)
+ addWin([[0,1],[1,2],[2,3]],5,'斜め',state)
+ addWin([[0,2],[1,3],[2,4]],5,'斜め',state)
+ addWin([[2,0],[1,1],[0,2]],5,'斜め',state)
+ addWin([[2,1],[1,2],[0,3]],5,'斜め',state)
+ addWin([[2,2],[1,3],[0,4]],5,'斜め',state)
+
+ addWin([[0,0],[1,1],[2,2],[1,3],[0,4]],20,'V字',state)
+ addWin([[2,0],[1,1],[0,2],[1,3],[2,4]],20,'逆V',state)
+
+ let all=true
+ let icon=board[0][0].icon
+ for(let y=0;y<3;y++)for(let x=0;x<5;x++) if(board[y][x].icon!==icon) all=false
+ if(all){
+  let multi=board[0][0].multi
+  let gain=150*multi
+  state.total+=gain
+  state.text.push(`ジャックポット(×150×${multi})`)
+ }
+
+ money+=state.total
+ document.getElementById('msg').innerText=state.text.join(' + ')+'  +' + state.total
+ updateUI()
+}
+
+async function lever(){
+ if(!spinSelected){alert('回数を選んでください');return}
+ if(turn<=0){alert('ターン終了');return}
+ if(money<cost){alert('お金が足りません');return}
+ money-=cost
+ turn--
+ for(let i=0;i<spinMode;i++){
+  await spinOnce()
+  await new Promise(r=>setTimeout(r,600))
+ }
+ ticket += spinMode===1?3:spinMode===3?2:1
+ if(turn===0 && money<goal){
+  setTimeout(()=>showGameOver(),200)
+ }
+ updateUI()
+}
+
+function payGoal(){
+ if(goalPaid){alert('すでに支払っています');return}
+ if(money>=goal){
+  money-=goal
+  clearCount++
+  ticket+=turn
+  goalPaid=true
+  alert('目標達成！支払い完了。次に進めます')
+ }else{
+  alert('目標金額が足りません')
+ }
+ updateUI()
+}
+
+function nextStage(){
+ if(!goalPaid){alert('先に目標金額を支払ってください');return}
+ goal += clearCount>=10?150:100
+ turn=3
+ goalPaid=false
+ rerollCount=0
+ makeShop()
+ updateUI()
+}
+
+function buy(i){
+ let it=shop[i]
+ if(it.sold)return
+ if(ticket<it.price){alert('チケット不足');return}
+ if(inventory.length>=invMax){alert('インベントリー満タン');return}
+ ticket-=it.price
+ it.sold=true
+ inventory.push(it)
+ applyItem(it)
+ updateUI()
+}
+
+function applyItem(it){
+ if(it.type==='prob') symbols[it.sym].prob+=it.val
+ if(it.type==='multi') symbols[it.sym].multi+=it.val
+ if(it.type==='allmulti') symbols.forEach(s=>s.multi+=it.val)
+ if(it.type==='bag') invMax+=it.val
+}
+
+function reroll(){
+ let cost = rerollCount<3?0: (rerollCount-2)*2
+ if(ticket<cost){alert('チケット不足');return}
+ ticket-=cost
+ rerollCount++
+ makeShop()
+ updateUI()
+}
+
+function discard(i){
+ let it = inventory[i]
+ if(it.type==='prob') symbols[it.sym].prob -= it.val
+ if(it.type==='multi') symbols[it.sym].multi -= it.val
+ if(it.type==='allmulti') symbols.forEach(s=>s.multi -= it.val)
+ if(it.type==='bag') invMax -= it.val
+ inventory.splice(i,1)
+ updateUI()
+}
+
+function useItem(i){
+ let it = inventory[i]
+ if(it.type==='turn'){
+  turn++
+  inventory.splice(i,1)
+ }
+ if(it.type==='luck'){
+  luckFlag=true
+  inventory.splice(i,1)
+ }
+ if(it.type==='hack'){
+  hackFlag=true
+  inventory.splice(i,1)
+ }
+ updateUI()
+}
+
+function renderShop(){
+ let html='<h3>ショップ</h3>'
+ shop.forEach((it,i)=>{
+  html+=`<div class='shopItem'>${it.name} 🎫${it.price} `
+  html+= it.sold?'SOLD OUT':`<button onclick='buy(${i})'>買う</button>`
+  html+='</div>'
+ })
+ let cost = rerollCount<3?0:(rerollCount-2)*2
+ let text = cost===0?'無料':`🎫${cost}`
+ html+=`<button onclick='reroll()'>リロール (${text})</button>`
+ document.getElementById('shopPanel').innerHTML=html
+}
+
+function renderInv(){
+ let html='<h3>インベントリー</h3>'
+ inventory.forEach((it,i)=>{
+  html+=`<div class='invItem'>${it.name}`
+
+  if(it.type==='turn'||it.type==='luck'||it.type==='hack'){
+    html+=` <button onclick='useItem(${i})'>使う</button>`
+  }
+
+  html+=` <button onclick='showDesc(${i})'>説明</button>`
+  html+=` <button onclick='discard(${i})'>捨てる</button>`
+  html+=`</div>`
+ })
+ html+=`<br>容量 ${inventory.length}/${invMax}`
+ document.getElementById('invPanel').innerHTML=html
+}
+
+function showDesc(i){
+ alert(inventory[i].desc)
+}
+
+function updateUI(){
+ document.getElementById('money').innerText=money
+ document.getElementById('goal').innerText=goal
+ document.getElementById('turn').innerText=turn
+ document.getElementById('ticket').innerText=ticket
+ renderTables()
+ renderShop()
+ renderInv()
+}
+
+function renderTables(){
+ let total=0
+ symbols.forEach(s=>total+=s.prob)
+ let sHTML='<h3>シンボル表</h3>'
+ symbols.forEach(s=>{
+  let rate=(s.prob/total*100).toFixed(1)
+  sHTML+=`${s.icon} ${s.name} ｜確率 ${rate}% ｜倍率 ×${s.multi}<br>`
+ })
+ document.getElementById('symbolPanel').innerHTML=sHTML
+
+ let rHTML=`<h3>役の表</h3>
+横3：3倍<br>
+横4：6倍<br>
+横5：12倍<br>
+縦3：4倍<br>
+斜め：5倍<br>
+V字：20倍<br>
+逆V：20倍<br>
+ジャックポット：150倍`
+ document.getElementById('rolePanel').innerHTML=rHTML
+}
+
+updateUI()
+</script>
+</body>
+</html>
